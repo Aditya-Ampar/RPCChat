@@ -1,0 +1,115 @@
+
+syntax = "proto3";
+
+package rpcchat.v1;
+
+option go_package = "github.com/Aditya-Ampar/RPCChat/gen/chat/v1;chatv1";
+
+import "google/protobuf/timestamp.proto";
+
+service ChatService {
+  // Account operations
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+
+  // Room operations
+  rpc CreateRoom(CreateRoomRequest) returns (CreateRoomResponse);
+  rpc JoinRoom(JoinRoomRequest) returns (JoinRoomResponse);
+
+  // Message operations
+  rpc SendMessage(SendMessageRequest) returns (SendMessageResponse);
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+
+  // Persistent live chat connection
+  rpc Chat(stream ChatClientFrame) returns (stream ChatServerFrame);
+}
+
+message RegisterRequest {
+  string username = 1;
+  string password = 2;
+}
+
+message RegisterResponse {
+  int64 user_id = 1;
+  string username = 2;
+}
+
+message LoginRequest {
+  string username = 1;
+  string password = 2;
+}
+
+message LoginResponse {
+  string access_token = 1;
+  int64 expires_at_unix = 2;
+}
+
+message LogoutRequest {}
+message LogoutResponse {}
+
+message CreateRoomRequest {
+  string name = 1;
+}
+
+message CreateRoomResponse {
+  int64 room_id = 1;
+  string name = 2;
+}
+
+message JoinRoomRequest {
+  int64 room_id = 1;
+}
+
+message JoinRoomResponse {}
+
+message SendMessageRequest {
+  int64 room_id = 1;
+  string content = 2;
+}
+
+message SendMessageResponse {
+  int64 message_id = 1;
+}
+
+message GetHistoryRequest {
+  int64 room_id = 1;
+  int64 after_message_id = 2;
+  int32 limit = 3;
+}
+
+message GetHistoryResponse {
+  repeated ChatMessage messages = 1;
+}
+
+message ChatMessage {
+  int64 id = 1;
+  int64 room_id = 2;
+  int64 sender_id = 3;
+  string username = 4;
+  string content = 5;
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message Subscribe {
+  int64 room_id = 1;
+  int64 after_message_id = 2;
+}
+
+message SendChatMessage {
+  string content = 1;
+}
+
+message ChatClientFrame {
+  oneof payload {
+    Subscribe subscribe = 1;
+    SendChatMessage send_message = 2;
+  }
+}
+
+message ChatServerFrame {
+  oneof payload {
+    ChatMessage message = 1;
+  }
+}
+

@@ -14,7 +14,6 @@ import (
 	"github.com/Aditya-Ampar/RPCChat/internal/auth"
 	"github.com/Aditya-Ampar/RPCChat/internal/database"
 	"github.com/Aditya-Ampar/RPCChat/internal/ratelimit"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -99,23 +98,28 @@ func (r *ChatRoom) Since(index int) ([]StoredMessage, int) {
 }
 
 func (c *ChatService) Register(req RegisterRequest, resp *RegisterResponse) error {
-	if len(req.Username) == 0 || len(req.Username) > MaxUsernameLength || !usernamePattern.MatchString(req.Username) {
+	if len(req.Username) == 0 ||
+		len(req.Username) > MaxUsernameLength ||
+		!usernamePattern.MatchString(req.Username) {
 		resp.Error = "invalid username"
 		return nil
 	}
 
 	if len(req.Password) < MinPasswordLength {
-		resp.Error = fmt.Sprintf("password must be atleast %d characters", MinPasswordLength)
+		resp.Error = fmt.Sprintf(
+			"password must be at least %d characters",
+			MinPasswordLength,
+		)
 		return nil
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	hash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		resp.Error = "internal error hashing password"
 		return nil
 	}
 
-	if err := database.CreateUser(c.db, req.Username, string(hash)); err != nil {
+	if err := database.CreateUser(c.db, req.Username, hash); err != nil {
 		resp.Error = err.Error()
 		return nil
 	}
@@ -131,25 +135,31 @@ func (c *ChatService) Authenticate(req AuthRequest, resp *AuthResponse) error {
 		return nil
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)); err != nil {
+	if err := auth.VerifyPassword(req.Password, hash); err != nil {
 		resp.Error = "invalid username or password"
 		return nil
 	}
 
-	token, err := c.auth.IssueToken(req.Username)
+	user, err := database.GetUserByUsername(c.db, req.Username)
 	if err != nil {
-		resp.Error = err.Error()
+		resp.Error = "internal authentication error"
+		return nil
+	}
+
+	token, err := c.auth.IssueToken(user)
+	if err != nil {
+		resp.Error = "could not create session"
 		return nil
 	}
 
 	resp.Token = token.Value
-	log.Printf("[AUTH] User %q authenticated", req.Username)
+	log.Printf("[AUTH] User %q authenticated", user.Username)
 	return nil
 }
 
 func validateMessage(user, content string) error {
 	if len(user) == 0 || len(user) > MaxUsernameLength {
-		return fmt.Errorf("invalid Username length: must be 1-%d characters and underscores allowed",MaxUsernameLength)
+		return fmt.Errorf("invalid Username length: must be 1-%d characters and underscores allowed", MaxUsernameLength)
 	}
 	if !usernamePattern.MatchString(user) {
 		return fmt.Errorf("invalid username: only alphanumeric characters and underscores allowed")
@@ -170,37 +180,43 @@ func validateMessage(user, content string) error {
 }
 
 func (c *ChatService) SendMessage(msg Message, reply *string) error {
-	username, err := c.auth.Validate(msg.Token)
+	user, err := c.auth.Validate(msg.Token)
 	if err != nil {
-		return fmt.Errorf("Authentication required: %v", err)
+		return fmt.Errorf("authentication required: %v", err)
 	}
 
-	if msg.User != username {
-		return fmt.Errorf("user mismatch: token is for %q, but message claims %q", username, msg.User)
+	if msg.User != user.Username {
+		return fmt.Errorf(
+			"user mismatch: token is for %q, but message claims %q",
+			user.Username,
+			msg.User,
+		)
 	}
 
-	if !c.limiter.Allow(username) {
-		return fmt.Errorf("rate limit exceeded: max %.0f calls/sec, please slow down", RateLimitPerSecond)
+	if !c.limiter.Allow(user.Username) {
+		return fmt.Errorf(
+			"rate limit exceeded: max %.0f calls/sec, please slow down",
+			RateLimitPerSecond,
+		)
 	}
 
 	if err := validateMessage(msg.User, msg.Content); err != nil {
 		return fmt.Errorf("validation failed: %v", err)
 	}
-	
-	c.room.Append(username, msg.Content)
-	log.Printf("[%s] %s", msg.User, msg.Content)
+
+	c.room.Append(user.Username, msg.Content)
+	log.Printf("[%s] %s", user.Username, msg.Content)
+
 	*reply = "Message received"
 	return nil
 }
 
 func (c *ChatService) GetMessages(req GetMessagesRequest, resp *GetMessagesResponse) error {
-	username, err := c.auth.Validate(req.Token)
+	_, err := c.auth.Validate(req.Token)
 	if err != nil {
 		resp.Error = "Authentication required"
 		return nil
 	}
-
-	_ = username
 
 	msgs, nextIndex := c.room.Since(req.SinceIndex)
 	resp.Messages = msgs
@@ -221,7 +237,7 @@ func main() {
 
 	defer db.Close()
 
-	authenticator := auth.NewAuthenticator("dev-secret-key")
+	authenticator := auth.NewAuthenticator(db)
 	limiter := ratelimit.NewLimiter(RateLimitBurst, RateLimitPerSecond)
 	chat := &ChatService{
 		auth:    authenticator,

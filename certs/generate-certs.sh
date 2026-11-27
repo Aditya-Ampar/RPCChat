@@ -1,4 +1,6 @@
-set -e 
+
+#!/usr/bin/env bash
+set -euo pipefail
 
 CERT_DIR="certs"
 CERT_FILE="$CERT_DIR/server.crt"
@@ -7,27 +9,35 @@ KEY_FILE="$CERT_DIR/server.key"
 echo "[*] Creating certificate directory..."
 mkdir -p "$CERT_DIR"
 
-if [ 0f "$CERT_FILE" ] && [ -f "$KEY_FILE" ]; then
-  echo "[!] Certifcate already exists at $CERT_FILE"
-  echo "[!] Delete $CERT_DIR and re-run if you want to regenerate."
-  exit 0
-
+if [[ -f "$CERT_FILE" && -f "$KEY_FILE" && "${1:-}" != "--force" ]]; then
+    echo "[!] Certificate already exists."
+    echo "[!] Run with --force to regenerate."
+    exit 1
 fi
 
-echo "[*] Generating 2048-bit RSA private key..."
-openssl genrsa -out "$KEY_FILE" 2048 2>/dev/null
- 
-echo "[*] Generating self-signed certificate (valid 365 days)..."
-openssl req -new -x509 -key "$KEY_FILE" -out "$CERT_FILE" -days 365 \
+umask 077
+
+echo "[*] Generating self-signed TLS certificate..."
+
+openssl req -x509 \
+    -newkey rsa:2048 \
+    -nodes \
+    -keyout "$KEY_FILE" \
+    -out "$CERT_FILE" \
+    -days 365 \
     -subj "/C=IN/ST=Karnataka/L=Bengaluru/O=RPCChat/CN=localhost" \
-    2>/dev/null
- 
-echo "[✓] Certificate generated:"
-echo "    Public:  $CERT_FILE"
-echo "    Private: $KEY_FILE"
+    -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+    -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+    -addext "extendedKeyUsage=serverAuth" \
+    -addext "basicConstraints=critical,CA:FALSE"
+
+chmod 600 "$KEY_FILE"
+
+echo "[✓] Certificate generated."
+echo "    Certificate: $CERT_FILE"
+echo "    Private key: $KEY_FILE"
 echo ""
-echo "[!] WARNING: This is self-signed for testing only."
-echo "[!] Clients must skip certificate verification (InsecureSkipVerify: true)"
-echo "[!] For production, obtain a certificate from a trusted CA."
- 
+echo "[*] Certificate hostname verification:"
+openssl x509 -in "$CERT_FILE" -noout -checkhost localhost
+openssl x509 -in "$CERT_FILE" -noout -checkip 127.0.0.1
 
